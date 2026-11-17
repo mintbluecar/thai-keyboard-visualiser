@@ -20,6 +20,5 @@ pub use traits::{
 /// possibly from another thread.
 #[cfg(target_os = "macos")]
 pub fn mac_platform(sink: EventSink) -> Platform {
-    let _ = sink;
-    todo!("filled in by Plan 2 Tasks 6–9")
+    mac::platform(sink)
 }
