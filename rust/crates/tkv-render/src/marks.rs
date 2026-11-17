@@ -39,7 +39,7 @@ fn shaped_mark(mark: &str, base: &str, font: &FontFace) -> Option<MarkGlyphs> {
     // their base's cluster (HarfBuzz `hb_buffer_set_cluster_level`).
     buffer.set_cluster_level(rustybuzz::BufferClusterLevel::Characters);
     buffer.guess_segment_properties();
-    let output = rustybuzz::shape(&face, &[], buffer);
+    let output = rustybuzz::shape(face, &[], buffer);
     let dotted = face.glyph_index('\u{25CC}').map(|g| g.0);
 
     let mut pen = 0.0;
@@ -48,7 +48,7 @@ fn shaped_mark(mark: &str, base: &str, font: &FontFace) -> Option<MarkGlyphs> {
         let id = info.glyph_id as u16;
         let in_mark = info.cluster as usize >= base.len();
         if in_mark && Some(id) != dotted {
-            glyphs.push(PlacedGlyph { id: plain_glyph(&face, id), x: pen + pos.x_offset as f32, y: pos.y_offset as f32 });
+            glyphs.push(PlacedGlyph { id: plain_glyph(face, id), x: pen + pos.x_offset as f32, y: pos.y_offset as f32 });
         }
         pen += pos.x_advance as f32;
     }

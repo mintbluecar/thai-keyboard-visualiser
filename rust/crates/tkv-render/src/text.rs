@@ -21,7 +21,7 @@ pub fn shape(font: &FontFace, text: &str) -> (Vec<PlacedGlyph>, f32) {
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(text);
     buffer.guess_segment_properties();
-    let output = rustybuzz::shape(&face, &[], buffer);
+    let output = rustybuzz::shape(face, &[], buffer);
     let mut pen = 0.0;
     let glyphs = output
         .glyph_infos()

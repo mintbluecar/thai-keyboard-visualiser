@@ -3,10 +3,22 @@ use std::sync::Arc;
 
 use rustybuzz::ttf_parser;
 
+type Face<'a> = rustybuzz::Face<'a>;
+
+self_cell::self_cell!(
+    /// The font bytes and the face parsed from them, parsed once.
+    struct FaceCell {
+        owner: Vec<u8>,
+        #[covariant]
+        dependent: Face,
+    }
+);
+
 /// A font face loaded from bytes (one face of a `.ttf`/`.otf`/`.ttc`).
+/// Cloning shares the bytes and the parsed face.
 #[derive(Clone)]
 pub struct FontFace {
-    data: Arc<Vec<u8>>,
+    cell: Arc<FaceCell>,
     index: u32,
 }
 
@@ -19,17 +31,17 @@ impl std::fmt::Debug for FontFace {
 impl FontFace {
     /// `None` when the bytes aren't a font with face `index`.
     pub fn from_bytes(data: Vec<u8>, index: u32) -> Option<FontFace> {
-        rustybuzz::Face::from_slice(&data, index)?;
-        Some(FontFace { data: Arc::new(data), index })
+        let cell = FaceCell::try_new(data, |bytes| rustybuzz::Face::from_slice(bytes, index).ok_or(())).ok()?;
+        Some(FontFace { cell: Arc::new(cell), index })
     }
 
     pub fn from_file(path: &Path, index: u32) -> Option<FontFace> {
         FontFace::from_bytes(std::fs::read(path).ok()?, index)
     }
 
-    /// The face, for shaping and outlines. Always succeeds: checked on load.
-    pub fn face(&self) -> rustybuzz::Face<'_> {
-        rustybuzz::Face::from_slice(&self.data, self.index).expect("checked in from_bytes")
+    /// The face, for shaping and outlines, parsed once when loaded.
+    pub fn face(&self) -> &rustybuzz::Face<'_> {
+        self.cell.borrow_dependent()
     }
 
     /// `true` when every scalar of `text` has a glyph in this face.
@@ -40,12 +52,36 @@ impl FontFace {
 
     /// The typographic family name, if the font names one.
     pub fn family_name(&self) -> Option<String> {
-        let face = ttf_parser::Face::parse(&self.data, self.index).ok()?;
+        let face = ttf_parser::Face::parse(self.cell.borrow_owner(), self.index).ok()?;
         face.names()
             .into_iter()
             .filter(|n| n.name_id == ttf_parser::name_id::TYPOGRAPHIC_FAMILY || n.name_id == ttf_parser::name_id::FAMILY)
-            .find_map(|n| n.to_string())
+            .find_map(|n| name_text(&n))
     }
+}
+
+/// A name record as text. Unicode records decode through ttf-parser; an
+/// ASCII Macintosh Roman record (Apple's Thonburi has only these) is read
+/// as ASCII, which covers PostScript names (printable ASCII by the OpenType
+/// spec, name ID 6) and Latin family names.
+fn name_text(name: &ttf_parser::name::Name) -> Option<String> {
+    name.to_string().or_else(|| {
+        (name.platform_id == ttf_parser::PlatformId::Macintosh && name.encoding_id == 0 && name.name.is_ascii())
+            .then(|| String::from_utf8_lossy(name.name).into_owned())
+    })
+}
+
+/// The index of the face in `data` (a single font or a collection) whose
+/// PostScript name (name ID 6) is `postscript_name`.
+pub fn face_index_for_postscript(data: &[u8], postscript_name: &str) -> Option<u32> {
+    let count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
+    (0..count).find(|&index| {
+        ttf_parser::Face::parse(data, index).is_ok_and(|face| {
+            face.names().into_iter().any(|n| {
+                n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME && name_text(&n).as_deref() == Some(postscript_name)
+            })
+        })
+    })
 }
 
 /// The fonts a keyboard is drawn with.
@@ -90,6 +126,39 @@ impl FontSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn postscript_name(data: &[u8], index: u32) -> String {
+        let face = ttf_parser::Face::parse(data, index).unwrap();
+        face.names().into_iter().find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+            .and_then(|n| name_text(&n)).unwrap()
+    }
+
+    #[test]
+    fn face_is_parsed_once() {
+        let font = FontSet::bundled().system_thai;
+        assert!(std::ptr::eq(font.face(), font.face()));
+        let copy = font.clone();
+        assert!(std::ptr::eq(font.face(), copy.face()), "clones share the parsed face");
+    }
+
+    #[test]
+    fn face_index_for_bundled_font_is_zero() {
+        let data = include_bytes!("../fonts/NotoSansThai-Regular.ttf");
+        let name = postscript_name(data, 0);
+        assert_eq!(face_index_for_postscript(data, &name), Some(0));
+        assert_eq!(face_index_for_postscript(data, "NoSuchFont"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn face_index_in_thonburi_collection() {
+        let data = std::fs::read("/System/Library/Fonts/Supplemental/Thonburi.ttc").unwrap();
+        let count = ttf_parser::fonts_in_collection(&data).unwrap();
+        assert!(count > 1);
+        for index in 0..count {
+            assert_eq!(face_index_for_postscript(&data, &postscript_name(&data, index)), Some(index));
+        }
+    }
 
     #[test]
     fn bundled_thai_has_ko_kai() {
