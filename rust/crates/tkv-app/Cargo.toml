@@ -1,0 +1,15 @@
+[package]
+name = "tkv-app"
+description = "Thai Keyboard Visualiser: the app"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "thai-keyboard-visualiser"
+path = "src/main.rs"
+
+[dependencies]
+tkv-core = { path = "../tkv-core" }
+tkv-render = { path = "../tkv-render" }
+tkv-platform = { path = "../tkv-platform" }
+tiny-skia = "0.12"
