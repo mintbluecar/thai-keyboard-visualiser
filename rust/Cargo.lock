@@ -553,6 +553,7 @@ dependencies = [
  "block2",
  "core-foundation",
  "core-foundation-sys",
+ "core-graphics",
  "core-text",
  "objc2",
  "objc2-app-kit",

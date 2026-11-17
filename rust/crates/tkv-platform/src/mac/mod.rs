@@ -4,8 +4,10 @@
 mod carbon;
 pub mod fonts;
 pub mod input_sources;
+pub mod key_monitor;
 pub mod screens;
 
 pub use fonts::MacFonts;
 pub use input_sources::MacInputSources;
+pub use key_monitor::MacKeyMonitor;
 pub use screens::MacScreens;
