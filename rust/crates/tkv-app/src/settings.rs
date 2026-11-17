@@ -90,9 +90,9 @@ pub fn recorded_binding(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bo
     }
 }
 
-/// As `recorded_binding`, but text the US keyboard can't type is looked
-/// up in `layout` (text → key for the current input source), so a hotkey
-/// can be recorded while Thai is on.
+/// As `recorded_binding`, but the text is looked up in `layout` (text →
+/// key for the current input source) before the US legends, so a hotkey
+/// records the key pressed while Thai (or any non-US layout) is on.
 pub fn recorded_binding_in_layout(
     text: &str,
     ctrl: bool,
@@ -101,12 +101,13 @@ pub fn recorded_binding_in_layout(
     meta: bool,
     layout: &std::collections::BTreeMap<String, Key>,
 ) -> RecordOutcome {
-    match recorded_binding(text, ctrl, alt, shift, meta) {
-        RecordOutcome::UnknownKey => match layout.get(text) {
-            Some(&key) => RecordOutcome::Bound(HotkeyBinding { key, modifiers: Modifiers { ctrl, alt, shift, meta } }),
-            None => RecordOutcome::UnknownKey,
-        },
-        other => other,
+    // The layout first: Kedmanee types "-" on Backquote, which the US
+    // legends would read as Minus.
+    match (recorded_binding(text, ctrl, alt, shift, meta), layout.get(text)) {
+        (RecordOutcome::Bound(_) | RecordOutcome::UnknownKey, Some(&key)) => {
+            RecordOutcome::Bound(HotkeyBinding { key, modifiers: Modifiers { ctrl, alt, shift, meta } })
+        }
+        (outcome, _) => outcome,
     }
 }
 
@@ -387,6 +388,19 @@ mod tests {
         assert_eq!(recorded_binding_in_layout("u", true, true, false, false, &layout), recorded_binding("u", true, true, false, false));
         assert_eq!(recorded_binding_in_layout("¨", true, true, false, false, &layout), RecordOutcome::UnknownKey);
         assert_eq!(recorded_binding_in_layout("ี", false, false, false, false, &layout), RecordOutcome::NeedsModifier);
+    }
+
+    #[test]
+    fn current_layout_wins_over_us_legends() {
+        // Kedmanee types ASCII on keys whose US legend differs.
+        let layout = std::collections::BTreeMap::from([("-".to_string(), Key::Backquote), ("/".to_string(), Key::Digit2)]);
+        let key = |t| match recorded_binding_in_layout(t, true, true, false, false, &layout) {
+            RecordOutcome::Bound(b) => Some(b.key),
+            _ => None,
+        };
+        assert_eq!(key("-"), Some(Key::Backquote));
+        assert_eq!(key("/"), Some(Key::Digit2));
+        assert_eq!(key("q"), Some(Key::Q), "text the layout doesn't type: US legend");
     }
 
     #[test]
