@@ -5,9 +5,13 @@
 pub mod geometry;
 pub mod key;
 pub mod labels;
+pub mod pressed;
 pub mod thai_marks;
+pub mod visibility;
 
 pub use geometry::{Geometry, KeyKind, KeySpec, UnitRect};
 pub use key::Key;
 pub use labels::{display_mode, DisplayMode, KeyState, KeyTranslator, LabelTable};
+pub use pressed::PressedKeys;
 pub use thai_marks::is_combining_mark;
+pub use visibility::Visibility;
