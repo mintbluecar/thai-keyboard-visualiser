@@ -46,6 +46,8 @@ pub struct FakeState {
     pub opened_links: Vec<String>,
     pub activated: bool,
     pub background: bool,
+    pub polls: usize,
+    pub ticks: usize,
 }
 
 pub type Shared = Rc<RefCell<FakeState>>;
@@ -88,6 +90,8 @@ impl Default for FakeState {
             opened_links: vec![],
             activated: false,
             background: false,
+            polls: 0,
+            ticks: 0,
         }
     }
 }
@@ -128,7 +132,9 @@ impl InputSources for Sources {
     fn platform_status(&self, key_presses_allowed: bool) -> PlatformStatus {
         PlatformStatus::Mac { keyboard: MacKeyboardType::Ansi, input_monitoring: key_presses_allowed }
     }
-    fn poll(&mut self) {}
+    fn poll(&mut self) {
+        self.0.borrow_mut().polls += 1;
+    }
 }
 
 struct Keys(Shared);
@@ -136,7 +142,9 @@ impl KeyMonitor for Keys {
     fn start(&mut self) {
         self.0.borrow_mut().started = true;
     }
-    fn tick(&mut self) {}
+    fn tick(&mut self) {
+        self.0.borrow_mut().ticks += 1;
+    }
     fn key_presses_allowed(&self) -> bool {
         self.0.borrow().allowed
     }

@@ -13,3 +13,7 @@ tkv-core = { path = "../tkv-core" }
 tkv-render = { path = "../tkv-render" }
 tkv-platform = { path = "../tkv-platform" }
 tiny-skia = "0.12"
+global-hotkey = "0.10.0"
+tray-icon = "0.26.1"
+slint = "1.19.0"
+dirs = "7.0.0"

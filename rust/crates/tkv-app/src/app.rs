@@ -49,6 +49,10 @@ pub enum Event {
     ReconcileTick,
     /// 0.6 s after `ScheduleCloseHide(n)`.
     CloseHideElapsed(u64),
+    /// Every 250 ms: lets platforms without change notifications poll.
+    PollTick,
+    /// Every 2 s: the key monitor checks or restarts itself.
+    MonitorTick,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +136,8 @@ pub struct App {
     reconcile_on: bool,
     last_drawn: Option<DrawKey>,
     tray: Option<(bool, Vec<(String, bool)>)>,
+    /// Preview: a fixed mode and Shift, no input following, nothing saved.
+    preview: Option<(DisplayMode, bool)>,
     effects: Vec<Effect>,
 }
 
@@ -166,6 +172,7 @@ impl App {
             reconcile_on: false,
             last_drawn: None,
             tray: None,
+            preview: None,
             effects: Vec::new(),
         };
         app.platform.overlay.set_aspect(aspect);
@@ -181,7 +188,37 @@ impl App {
         (app, effects)
     }
 
+    /// Shows the built-in Thai layout in `mode` (with `shift_held` lit),
+    /// as Swift's `startPreview`: from here on the input source, key
+    /// presses and hotkeys are ignored and nothing is saved. `font`
+    /// overrides the saved family for this run only.
+    pub fn start_preview(&mut self, mode: DisplayMode, shift_held: bool, font: Option<String>) -> Vec<Effect> {
+        self.preview = Some((mode, shift_held));
+        if font.is_some() {
+            self.prefs.font_family = font;
+            self.load_fonts();
+        }
+        let labels = self.fallback();
+        self.set_drawn_labels(labels);
+        self.pressed.reset();
+        self.visibility.user_show();
+        self.recompute();
+        std::mem::take(&mut self.effects)
+    }
+
+    fn ignored_in_preview(event: &Event) -> bool {
+        matches!(
+            event,
+            Event::Platform(PlatformEvent::InputSourceChanged | PlatformEvent::Key(_) | PlatformEvent::KeyMonitorRunningChanged)
+                | Event::Hotkey(_)
+                | Event::ReconcileTick
+        )
+    }
+
     pub fn handle(&mut self, event: Event) -> Vec<Effect> {
+        if self.preview.is_some() && Self::ignored_in_preview(&event) {
+            return std::mem::take(&mut self.effects);
+        }
         match event {
             Event::Platform(PlatformEvent::InputSourceChanged) => self.input_source_changed(),
             Event::Platform(PlatformEvent::Key(key)) => {
@@ -232,6 +269,8 @@ impl App {
                 }
             }
             Event::ReconcileTick => self.reconcile_with_system(),
+            Event::PollTick => self.platform.sources.poll(),
+            Event::MonitorTick => self.platform.keys.tick(),
             Event::Hotkey(action) => self.perform_hotkey_action(action),
             Event::Settings(change) => self.apply_settings(change),
             Event::HotkeysRegistered(failed) => {
@@ -325,7 +364,9 @@ impl App {
             self.visibility.user_hide();
         } else {
             self.visibility.user_show();
-            self.switch_to_thai_if_needed();
+            if self.preview.is_none() {
+                self.switch_to_thai_if_needed();
+            }
         }
         self.recompute();
     }
@@ -345,8 +386,16 @@ impl App {
     }
 
     fn current_mode(&self) -> DisplayMode {
+        if let Some((mode, _)) = self.preview {
+            return mode;
+        }
         let caps_changes_output = self.labels.as_ref().is_some_and(|l| l.caps_changes_output);
         display_mode(self.pressed.shift(), self.pressed.caps_lock(), caps_changes_output, self.prefs.show_caps_output)
+    }
+
+    /// Shift as drawn: the preview's, else the held state.
+    fn shift_drawn(&self) -> bool {
+        self.preview.map_or(self.pressed.shift(), |(_, shift)| shift)
     }
 
     fn sync_flags_from_system(&mut self) {
@@ -416,7 +465,7 @@ impl App {
             fonts: self.fonts_generation,
             mode: self.mode,
             pressed: self.pressed.keys().clone(),
-            shift: self.pressed.shift(),
+            shift: self.shift_drawn(),
             show_close: self.show_close,
             pixel_width,
         };
@@ -428,7 +477,7 @@ impl App {
             labels: self.drawn_labels.as_deref(),
             mode: self.mode,
             pressed: self.pressed.keys(),
-            shift_held: self.pressed.shift(),
+            shift_held: self.shift_drawn(),
             show_close: self.show_close,
         };
         let pixmap = tkv_render::render(&state, &self.fonts, pixel_width);
@@ -448,7 +497,20 @@ impl App {
 
     /// Rebuilds the tray only when what it shows changed.
     fn update_tray(&mut self, shown: bool) {
-        let items: Vec<(String, bool)> = self
+        let items: Vec<(String, bool)> = if self.preview.is_some() {
+            vec![]
+        } else {
+            self.tray_items()
+        };
+        let state = (shown, items);
+        if self.tray.as_ref() != Some(&state) {
+            self.effects.push(Effect::UpdateTray { shown: state.0, items: state.1.clone() });
+            self.tray = Some(state);
+        }
+    }
+
+    fn tray_items(&self) -> Vec<(String, bool)> {
+        self
             .compatibility_report()
             .action_items()
             .into_iter()
@@ -456,12 +518,7 @@ impl App {
                 let link = self.platform.links.has_link(&title);
                 (title, link)
             })
-            .collect();
-        let state = (shown, items);
-        if self.tray.as_ref() != Some(&state) {
-            self.effects.push(Effect::UpdateTray { shown: state.0, items: state.1.clone() });
-            self.tray = Some(state);
-        }
+            .collect()
     }
 
     // MARK: Fonts and frame
@@ -600,6 +657,9 @@ impl App {
 
     /// Saves the preferences; a failed save is ignored, as in the Swift app.
     fn save_prefs(&self) {
+        if self.preview.is_some() {
+            return;
+        }
         if let Some(path) = &self.prefs_path {
             let _ = self.prefs.save(path);
         }

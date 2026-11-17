@@ -549,3 +549,55 @@ mod frame_and_settings {
         assert!(near(shared.borrow().close_region.unwrap(), expect(&shared)));
     }
 }
+
+/// `--preview-mode`/`--font` without `--snapshot`: as Swift's `startPreview`.
+mod preview {
+    use super::*;
+    use crate::fake::FALLBACK;
+
+    fn preview_on(id: &str, mode: DisplayMode, shift_held: bool) -> (App, Shared, Vec<Effect>) {
+        let (mut app, shared, _) = start_on(id);
+        let effects = app.start_preview(mode, shift_held, None);
+        (app, shared, effects)
+    }
+
+    #[test]
+    fn preview_draws_builtin_thai_in_fixed_mode() {
+        let (app, shared, effects) = preview_on(ABC, DisplayMode::Thai(KeyState::Shift), true);
+        assert!(visible(&shared), "shown even though the source isn't Thai");
+        assert_eq!(drawn(&app, Key::Q), format!("{FALLBACK}:Q:Plain"));
+        assert_eq!(app.mode(), DisplayMode::Thai(KeyState::Shift));
+        assert_eq!(tray(&effects), Some((true, vec![])), "no action items in preview");
+    }
+
+    #[test]
+    fn preview_ignores_source_changes_and_keys() {
+        let (mut app, shared, _) = preview_on(THAI, DisplayMode::CapsOutput(KeyState::Caps), false);
+        switch_to(&mut app, &shared, ABC);
+        assert!(visible(&shared));
+        assert_eq!(drawn(&app, Key::Q), format!("{FALLBACK}:Q:Plain"));
+        key(&mut app, KeyEvent::Flags { shift: true, caps_lock: false });
+        key(&mut app, KeyEvent::Down(Key::Q));
+        assert_eq!(app.mode(), DisplayMode::CapsOutput(KeyState::Caps));
+        assert!(app.pressed().keys().is_empty());
+    }
+
+    #[test]
+    fn preview_toggle_hides_and_shows_without_switching_source() {
+        let (mut app, shared, _) = preview_on(ABC, DisplayMode::Thai(KeyState::Plain), false);
+        menu(&mut app, MenuCommand::ToggleShow);
+        assert!(!visible(&shared));
+        menu(&mut app, MenuCommand::ToggleShow);
+        assert!(visible(&shared));
+        assert!(shared.borrow().selected.is_empty(), "preview never selects a source");
+    }
+}
+
+#[test]
+fn timer_ticks_reach_the_platform() {
+    let (mut app, shared, _) = start_on(THAI);
+    app.handle(Event::PollTick);
+    app.handle(Event::MonitorTick);
+    app.handle(Event::MonitorTick);
+    assert_eq!((shared.borrow().polls, shared.borrow().ticks), (1, 2));
+}
