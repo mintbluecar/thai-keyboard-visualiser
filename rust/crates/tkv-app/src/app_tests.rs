@@ -244,3 +244,308 @@ fn menu_quit_and_settings_emit_effects() {
     assert!(menu(&mut app, MenuCommand::Quit).contains(&Effect::Quit));
     assert!(menu(&mut app, MenuCommand::Settings).contains(&Effect::OpenSettings));
 }
+
+// MARK: Task 5 — frame, hotkey actions, hover ×, Settings
+
+mod frame_and_settings {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tkv_core::placement::{default_frame, resized_by_step, resized_to_width, snapped};
+    use tkv_core::{
+        default_hotkeys, DisplayMode, Geometry, HotkeyAction, HotkeyBinding, Key, KeyState, Modifiers, Preferences,
+        Rect, ScreenInfo, SnapTarget,
+    };
+    use tkv_platform::{KeyEvent, PlatformEvent};
+
+    use super::{key, start_with, switch_to};
+    use crate::app::{App, Effect, Event, SettingsChange};
+    use crate::fake::{fake_platform, source, FakeState, Shared, ABC, MAIN, THAI};
+
+    fn aspect() -> f64 {
+        tkv_render::aspect(&Geometry::macbook_ansi())
+    }
+
+    fn temp_prefs() -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir()
+            .join(format!("tkv-app-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("settings.json")
+    }
+
+    /// Starts with prefs saved at a temp path; returns that path too.
+    fn start_saving(state: FakeState, prefs: Preferences) -> (App, Shared, PathBuf) {
+        let path = temp_prefs();
+        let (platform, shared) = fake_platform(state);
+        let (app, _) = App::new(platform, prefs, Some(path.clone()), Geometry::macbook_ansi());
+        (app, shared, path)
+    }
+
+    fn on(id: &str) -> FakeState {
+        FakeState { current: source(id), ..FakeState::default() }
+    }
+
+    fn frame(shared: &Shared) -> Rect {
+        shared.borrow().frame
+    }
+
+    fn near(a: Rect, b: Rect) -> bool {
+        (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01 && (a.w - b.w).abs() < 0.01 && (a.h - b.h).abs() < 0.01
+    }
+
+    fn inside(outer: Rect, r: Rect) -> bool {
+        r.x >= outer.x - 0.01 && r.y >= outer.y - 0.01 && r.max_x() <= outer.max_x() + 0.01 && r.max_y() <= outer.max_y() + 0.01
+    }
+
+    fn settings(app: &mut App, change: SettingsChange) -> Vec<Effect> {
+        app.handle(Event::Settings(change))
+    }
+
+    fn presents(shared: &Shared) -> usize {
+        shared.borrow().presents
+    }
+
+    #[test]
+    fn no_saved_frame_uses_default_frame() {
+        let (_app, shared, _) = start_with(on(THAI), Preferences::default());
+        assert!(near(frame(&shared), default_frame(MAIN.visible, aspect())));
+    }
+
+    #[test]
+    fn saved_frame_restored_with_todays_aspect() {
+        let saved = Rect::new(100.0, 200.0, 800.0, 100.0); // height from an older aspect
+        let prefs = Preferences { frame: Some(saved), ..Preferences::default() };
+        let (_app, shared, _) = start_with(on(THAI), prefs);
+        assert!(near(frame(&shared), resized_to_width(saved, 800.0, aspect(), MAIN.visible)));
+        assert!((frame(&shared).w / frame(&shared).h - aspect()).abs() < 0.01);
+    }
+
+    #[test]
+    fn restore_frame_from_missing_screen_lands_on_main() {
+        let saved = Rect::new(3000.0, 400.0, 800.0, 800.0 / aspect()); // on a screen now unplugged
+        let prefs = Preferences { frame: Some(saved), ..Preferences::default() };
+        let (_app, shared, _) = start_with(on(THAI), prefs);
+        let f = frame(&shared);
+        assert!(inside(MAIN.visible, f), "{f:?}");
+        assert!((f.w - 800.0).abs() < 0.01, "width kept where it fits");
+    }
+
+    #[test]
+    fn screens_changed_restores_frame() {
+        let saved = Rect::new(900.0, 600.0, 500.0, 500.0 / aspect());
+        let prefs = Preferences { frame: Some(saved), ..Preferences::default() };
+        let (mut app, shared, _) = start_with(on(THAI), prefs);
+        let small = ScreenInfo { frame: Rect::new(0.0, 0.0, 1024.0, 640.0), visible: Rect::new(0.0, 25.0, 1024.0, 615.0) };
+        shared.borrow_mut().screens = vec![small];
+        app.handle(Event::Platform(PlatformEvent::ScreensChanged));
+        assert!(inside(small.visible, frame(&shared)), "{:?}", frame(&shared));
+    }
+
+    #[test]
+    fn user_move_saves_frame() {
+        let (mut app, shared, path) = start_saving(on(THAI), Preferences::default());
+        let moved = Rect::new(50.0, 60.0, 700.0, 700.0 / aspect());
+        shared.borrow_mut().frame = moved;
+        app.handle(Event::Platform(PlatformEvent::FrameChangedByUser(moved)));
+        assert_eq!(Preferences::load(&path).frame, Some(moved));
+        assert_eq!(shared.borrow().last_present.0, 700, "redrawn at the new size");
+    }
+
+    #[test]
+    fn snap_hotkey_moves_within_current_screen_and_saves() {
+        let (mut app, shared, path) = start_saving(on(THAI), Preferences::default());
+        let before = frame(&shared);
+        app.handle(Event::Hotkey(HotkeyAction::SnapTopLeft));
+        let expected = snapped(before, SnapTarget::TopLeft, MAIN.visible);
+        assert!(near(frame(&shared), expected));
+        assert_eq!(Preferences::load(&path).frame, Some(frame(&shared)));
+    }
+
+    #[test]
+    fn bigger_smaller_resize_by_step() {
+        let (mut app, shared, _) = start_with(on(THAI), Preferences::default());
+        let before = frame(&shared);
+        app.handle(Event::Hotkey(HotkeyAction::Bigger));
+        assert!(near(frame(&shared), resized_by_step(before, 1, aspect(), MAIN.visible)));
+        let mid = frame(&shared);
+        app.handle(Event::Hotkey(HotkeyAction::Smaller));
+        assert!(near(frame(&shared), resized_by_step(mid, -1, aspect(), MAIN.visible)));
+    }
+
+    #[test]
+    fn size_change_while_hidden_moves_and_saves_frame() {
+        let (mut app, shared, path) = start_saving(on(ABC), Preferences::default());
+        assert!(!shared.borrow().visible);
+        let before = frame(&shared);
+        settings(&mut app, SettingsChange::SizePercent(50.0));
+        assert!(near(frame(&shared), resized_to_width(before, MAIN.visible.w * 0.5, aspect(), MAIN.visible)));
+        assert_eq!(Preferences::load(&path).frame, Some(frame(&shared)));
+        app.handle(Event::Hotkey(HotkeyAction::SnapTop));
+        assert!(near(Preferences::load(&path).frame.unwrap(), frame(&shared)), "hotkeys move it while hidden too");
+    }
+
+    #[test]
+    fn size_percent_clamped_25_to_100() {
+        let (mut app, shared, _) = start_with(on(THAI), Preferences::default());
+        let before = frame(&shared);
+        settings(&mut app, SettingsChange::SizePercent(10.0));
+        assert!(near(frame(&shared), resized_to_width(before, MAIN.visible.w * 0.25, aspect(), MAIN.visible)));
+        let small = frame(&shared);
+        settings(&mut app, SettingsChange::SizePercent(150.0));
+        assert!(near(frame(&shared), resized_to_width(small, MAIN.visible.w, aspect(), MAIN.visible)));
+        assert!(app.settings_snapshot().size_percent <= 100.0 + 1e-9);
+    }
+
+    #[test]
+    fn opacity_applies_and_clamps() {
+        let (mut app, shared, path) = start_saving(on(THAI), Preferences::default());
+        assert!((shared.borrow().opacity - 0.9).abs() < 1e-9, "default applied at start");
+        settings(&mut app, SettingsChange::Opacity(0.05));
+        assert!((shared.borrow().opacity - 0.2).abs() < 1e-9);
+        assert!((Preferences::load(&path).opacity - 0.2).abs() < 1e-9);
+        assert!((app.settings_snapshot().opacity_percent - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn font_change_redraws_with_new_font() {
+        let (mut app, shared, path) = start_saving(on(THAI), Preferences::default());
+        let before = presents(&shared);
+        settings(&mut app, SettingsChange::Font(Some("Noto Sans Thai".into())));
+        assert_eq!(presents(&shared), before + 1);
+        assert_eq!(app.settings_snapshot().font_family.as_deref(), Some("Noto Sans Thai"));
+        assert_eq!(Preferences::load(&path).font_family.as_deref(), Some("Noto Sans Thai"));
+        assert_eq!(app.settings_snapshot().families, vec!["Noto Sans Thai".to_string()]);
+    }
+
+    #[test]
+    fn missing_saved_font_falls_back_to_system_thai() {
+        let prefs = Preferences { font_family: Some("Uninstalled Font".into()), ..Preferences::default() };
+        let (app, shared, _) = start_with(on(THAI), prefs);
+        assert!(shared.borrow().visible && shared.borrow().presents >= 1);
+        assert_eq!(app.settings_snapshot().font_family, None, "Settings shows System Thai");
+    }
+
+    #[test]
+    fn show_caps_toggle_recomputes_mode() {
+        let (mut app, shared, _) = start_with(on(THAI), Preferences::default());
+        shared.borrow_mut().flags = (false, true); // the system agrees Caps Lock is on
+        key(&mut app, KeyEvent::Flags { shift: false, caps_lock: true });
+        assert!(!shared.borrow().visible);
+        settings(&mut app, SettingsChange::ShowCapsOutput(true));
+        assert!(shared.borrow().visible);
+        assert_eq!(app.mode(), DisplayMode::CapsOutput(KeyState::Caps));
+        assert!(app.settings_snapshot().show_caps_output);
+    }
+
+    #[test]
+    fn start_at_login_error_reaches_snapshot() {
+        let state = FakeState { login_result: Err("nope".into()), ..on(THAI) };
+        let (mut app, shared, _) = start_with(state, Preferences::default());
+        settings(&mut app, SettingsChange::StartAtLogin(false));
+        let snap = app.settings_snapshot();
+        assert!(!snap.start_at_login);
+        assert_eq!(snap.start_at_login_error.as_deref(), Some("nope"));
+        shared.borrow_mut().login_result = Ok(());
+        settings(&mut app, SettingsChange::StartAtLogin(true));
+        assert_eq!(app.settings_snapshot().start_at_login_error, None);
+        assert_eq!(shared.borrow().login_calls, vec![false, true]);
+    }
+
+    #[test]
+    fn new_registers_saved_hotkeys() {
+        let (platform, _shared) = fake_platform(on(THAI));
+        let (_app, effects) = App::new(platform, Preferences::default(), None, Geometry::macbook_ansi());
+        assert!(effects.contains(&Effect::RegisterHotkeys(default_hotkeys())));
+    }
+
+    #[test]
+    fn hotkey_change_emits_register_and_saves() {
+        let (mut app, _shared, path) = start_saving(on(THAI), Preferences::default());
+        let mut map: BTreeMap<HotkeyAction, HotkeyBinding> = default_hotkeys();
+        let custom = HotkeyBinding { key: Key::B, modifiers: Modifiers { ctrl: true, meta: true, ..Modifiers::default() } };
+        map.insert(HotkeyAction::Bigger, custom);
+        let effects = settings(&mut app, SettingsChange::Hotkeys(map.clone()));
+        assert!(effects.contains(&Effect::RegisterHotkeys(map.clone())));
+        assert_eq!(Preferences::load(&path).hotkeys[&HotkeyAction::Bigger], custom);
+        assert_eq!(app.settings_snapshot().hotkeys, map);
+    }
+
+    #[test]
+    fn reset_hotkeys_restores_defaults() {
+        let mut prefs = Preferences::default();
+        prefs.hotkeys.insert(HotkeyAction::Bigger, HotkeyBinding { key: Key::B, modifiers: Modifiers::default() });
+        let (mut app, _shared, _) = start_with(on(THAI), prefs);
+        let effects = settings(&mut app, SettingsChange::ResetHotkeys);
+        assert!(effects.contains(&Effect::RegisterHotkeys(default_hotkeys())));
+        assert_eq!(app.settings_snapshot().hotkeys, default_hotkeys());
+    }
+
+    #[test]
+    fn failed_hotkeys_reach_compatibility_and_settings() {
+        let (mut app, _shared, _) = start_with(on(THAI), Preferences::default());
+        let failed: BTreeSet<HotkeyAction> = [HotkeyAction::Bigger].into();
+        let effects = app.handle(Event::HotkeysRegistered(failed.clone()));
+        assert!(effects.contains(&Effect::RefreshSettings));
+        let snap = app.settings_snapshot();
+        assert_eq!(snap.failed_hotkeys, failed);
+        assert!(
+            snap.compatibility_lines.iter().any(|l| l.contains(HotkeyAction::Bigger.title())),
+            "{:?}",
+            snap.compatibility_lines
+        );
+    }
+
+    fn close_hides(effects: &[Effect]) -> Option<u64> {
+        effects.iter().find_map(|e| match e {
+            Effect::ScheduleCloseHide(n) => Some(*n),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn pointer_leave_hides_close_after_elapsed() {
+        let (mut app, shared, _) = start_with(on(THAI), Preferences::default());
+        let p0 = presents(&shared);
+        app.handle(Event::Platform(PlatformEvent::PointerInside(true)));
+        assert_eq!(presents(&shared), p0 + 1, "× drawn at once");
+        let n = close_hides(&app.handle(Event::Platform(PlatformEvent::PointerInside(false)))).expect("scheduled");
+        assert_eq!(presents(&shared), p0 + 1, "× stays until the delay ends");
+        app.handle(Event::CloseHideElapsed(n));
+        assert_eq!(presents(&shared), p0 + 2, "× gone");
+    }
+
+    #[test]
+    fn stale_close_hide_ignored() {
+        let (mut app, shared, _) = start_with(on(THAI), Preferences::default());
+        app.handle(Event::Platform(PlatformEvent::PointerInside(true)));
+        let n = close_hides(&app.handle(Event::Platform(PlatformEvent::PointerInside(false)))).unwrap();
+        app.handle(Event::Platform(PlatformEvent::PointerInside(true)));
+        let p = presents(&shared);
+        app.handle(Event::CloseHideElapsed(n));
+        assert_eq!(presents(&shared), p, "pointer came back: × stays");
+    }
+
+    #[test]
+    fn close_click_hides_until_source_change() {
+        let (mut app, shared, _) = start_with(on(THAI), Preferences::default());
+        app.handle(Event::Platform(PlatformEvent::CloseClicked));
+        assert!(!shared.borrow().visible);
+        switch_to(&mut app, &shared, THAI);
+        assert!(shared.borrow().visible);
+    }
+
+    #[test]
+    fn close_region_follows_frame() {
+        let (mut app, shared, _) = start_with(on(THAI), Preferences::default());
+        let expect = |shared: &Shared| {
+            let f = shared.borrow().frame;
+            let r = tkv_render::close_button_rect(&Geometry::macbook_ansi(), f.w.round() as u32);
+            Rect::new(r.x() as f64, r.y() as f64, r.width() as f64, r.height() as f64)
+        };
+        assert!(near(shared.borrow().close_region.unwrap(), expect(&shared)));
+        app.handle(Event::Hotkey(HotkeyAction::Bigger));
+        assert!(near(shared.borrow().close_region.unwrap(), expect(&shared)));
+    }
+}

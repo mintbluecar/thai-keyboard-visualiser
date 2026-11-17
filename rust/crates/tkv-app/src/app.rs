@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use tkv_core::placement::default_frame;
+use tkv_core::placement::{default_frame, resized_by_step, resized_to_width, snapped};
 use tkv_core::{
-    display_mode, visible_frame_containing, CompatibilityReport, DisplayMode, Geometry, HotkeyAction, HotkeyBinding,
-    Key, KeyState, LabelTable, Preferences, PressedKeys, Visibility,
+    default_hotkeys, display_mode, visible_frame_containing, CompatibilityReport, DisplayMode, Geometry, HotkeyAction,
+    HotkeyBinding, Key, KeyState, LabelTable, Preferences, PressedKeys, Rect, SnapTarget, Visibility,
 };
 use tkv_platform::{KeyEvent, Platform, PlatformEvent};
 use tkv_render::{FontFace, FontSet, KeyboardState};
@@ -67,6 +67,23 @@ pub enum Effect {
     Quit,
 }
 
+/// What the Settings window shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SettingsSnapshot {
+    pub families: Vec<String>,
+    /// `None` = System Thai.
+    pub font_family: Option<String>,
+    pub opacity_percent: f64,
+    /// The window's width as a percentage of its screen's visible width.
+    pub size_percent: f64,
+    pub show_caps_output: bool,
+    pub start_at_login: bool,
+    pub start_at_login_error: Option<String>,
+    pub hotkeys: BTreeMap<HotkeyAction, HotkeyBinding>,
+    pub failed_hotkeys: BTreeSet<HotkeyAction>,
+    pub compatibility_lines: Vec<String>,
+}
+
 /// Everything that changes the drawing; a redraw happens only when it changes.
 #[derive(Clone, Debug, PartialEq)]
 struct DrawKey {
@@ -82,7 +99,6 @@ struct DrawKey {
 pub struct App {
     platform: Platform,
     prefs: Preferences,
-    #[allow(dead_code)] // saved to from Task 5
     prefs_path: Option<PathBuf>,
     geometry: Geometry,
     character_keys: Vec<Key>,
@@ -109,10 +125,10 @@ pub struct App {
     show_after_switch_to_thai: bool,
     mode: DisplayMode,
     show_close: bool,
-    #[allow(dead_code)] // used from Task 5
     close_generation: u64,
 
     failed_hotkeys: BTreeSet<HotkeyAction>,
+    start_at_login_error: Option<String>,
     reconcile_on: bool,
     last_drawn: Option<DrawKey>,
     tray: Option<(bool, Vec<(String, bool)>)>,
@@ -146,6 +162,7 @@ impl App {
             show_close: false,
             close_generation: 0,
             failed_hotkeys: BTreeSet::new(),
+            start_at_login_error: None,
             reconcile_on: false,
             last_drawn: None,
             tray: None,
@@ -182,7 +199,30 @@ impl App {
                 self.recompute();
                 self.effects.push(Effect::RefreshSettings);
             }
-            Event::Platform(_) => {}
+            Event::Platform(PlatformEvent::FrameChangedByUser(frame)) => {
+                self.prefs.frame = Some(frame);
+                self.save_prefs();
+                self.frame_changed();
+            }
+            Event::Platform(PlatformEvent::ScreensChanged) => self.restore_frame(),
+            Event::Platform(PlatformEvent::PointerInside(true)) => {
+                // Shown at once; a pending hide is made stale.
+                self.close_generation += 1;
+                self.set_show_close(true);
+            }
+            Event::Platform(PlatformEvent::PointerInside(false)) => {
+                self.close_generation += 1;
+                self.effects.push(Effect::ScheduleCloseHide(self.close_generation));
+            }
+            Event::CloseHideElapsed(generation) => {
+                if generation == self.close_generation {
+                    self.set_show_close(false);
+                }
+            }
+            Event::Platform(PlatformEvent::CloseClicked) => {
+                self.visibility.user_hide();
+                self.recompute();
+            }
             Event::Menu(MenuCommand::ToggleShow) => self.toggle_show(),
             Event::Menu(MenuCommand::Settings) => self.effects.push(Effect::OpenSettings),
             Event::Menu(MenuCommand::Quit) => self.effects.push(Effect::Quit),
@@ -192,9 +232,31 @@ impl App {
                 }
             }
             Event::ReconcileTick => self.reconcile_with_system(),
-            Event::Hotkey(_) | Event::Settings(_) | Event::HotkeysRegistered(_) | Event::CloseHideElapsed(_) => {}
+            Event::Hotkey(action) => self.perform_hotkey_action(action),
+            Event::Settings(change) => self.apply_settings(change),
+            Event::HotkeysRegistered(failed) => {
+                self.failed_hotkeys = failed;
+                self.recompute();
+                self.effects.push(Effect::RefreshSettings);
+            }
         }
         std::mem::take(&mut self.effects)
+    }
+
+    pub fn settings_snapshot(&self) -> SettingsSnapshot {
+        SettingsSnapshot {
+            families: self.platform.fonts.thai_families(),
+            // A family no longer installed shows as System Thai, which is what draws.
+            font_family: self.prefs.font_family.clone().filter(|_| self.fonts.thai.is_some()),
+            opacity_percent: self.prefs.opacity * 100.0,
+            size_percent: self.size_percent(),
+            show_caps_output: self.prefs.show_caps_output,
+            start_at_login: self.prefs.start_at_login,
+            start_at_login_error: self.start_at_login_error.clone(),
+            hotkeys: self.prefs.hotkeys.clone(),
+            failed_hotkeys: self.failed_hotkeys.clone(),
+            compatibility_lines: self.compatibility_report().lines(),
+        }
     }
 
     #[cfg(test)]
@@ -420,8 +482,126 @@ impl App {
         self.fonts_generation += 1;
     }
 
+    /// The visible area of the screen the window is on now.
+    fn current_visible(&self) -> Rect {
+        visible_frame_containing(&self.platform.screens.screens(), Some(self.platform.overlay.frame()))
+    }
+
+    /// The saved frame, with its height re-derived from today's aspect and
+    /// kept on the screen containing it (else the main screen), or the
+    /// default frame. At launch and whenever the screens change.
     fn restore_frame(&mut self) {
-        let visible = visible_frame_containing(&self.platform.screens.screens(), None);
-        self.platform.overlay.set_frame(default_frame(visible, self.aspect));
+        let screens = self.platform.screens.screens();
+        let frame = match self.prefs.frame {
+            Some(saved) => {
+                let visible = visible_frame_containing(&screens, Some(saved));
+                resized_to_width(saved, saved.w, self.aspect, visible)
+            }
+            None => default_frame(visible_frame_containing(&screens, None), self.aspect),
+        };
+        self.platform.overlay.set_frame(frame);
+        self.frame_changed();
+    }
+
+    /// Moves the window (shown or hidden) and saves the frame.
+    fn move_to(&mut self, frame: Rect) {
+        self.platform.overlay.set_frame(frame);
+        self.prefs.frame = Some(frame);
+        self.save_prefs();
+        self.frame_changed();
+    }
+
+    /// After any frame change: the × region and the drawing follow the size.
+    fn frame_changed(&mut self) {
+        let frame = self.platform.overlay.frame();
+        let r = tkv_render::close_button_rect(&self.geometry, frame.w.round().max(1.0) as u32);
+        self.platform.overlay.set_close_region(Rect::new(r.x() as f64, r.y() as f64, r.width() as f64, r.height() as f64));
+        if self.platform.overlay.is_visible() {
+            self.redraw_if_needed();
+        }
+    }
+
+    fn perform_hotkey_action(&mut self, action: HotkeyAction) {
+        let frame = self.platform.overlay.frame();
+        let visible = self.current_visible();
+        let snap = |to| snapped(frame, to, visible);
+        let new_frame = match action {
+            HotkeyAction::SnapTop => snap(SnapTarget::Top),
+            HotkeyAction::SnapBottom => snap(SnapTarget::Bottom),
+            HotkeyAction::SnapLeft => snap(SnapTarget::Left),
+            HotkeyAction::SnapRight => snap(SnapTarget::Right),
+            HotkeyAction::SnapTopLeft => snap(SnapTarget::TopLeft),
+            HotkeyAction::SnapTopRight => snap(SnapTarget::TopRight),
+            HotkeyAction::SnapBottomLeft => snap(SnapTarget::BottomLeft),
+            HotkeyAction::SnapBottomRight => snap(SnapTarget::BottomRight),
+            HotkeyAction::Bigger => resized_by_step(frame, 1, self.aspect, visible),
+            HotkeyAction::Smaller => resized_by_step(frame, -1, self.aspect, visible),
+        };
+        self.move_to(new_frame);
+    }
+
+    fn size_percent(&self) -> f64 {
+        let visible = self.current_visible();
+        if visible.w <= 0.0 {
+            return 60.0;
+        }
+        (self.platform.overlay.frame().w / visible.w * 100.0).min(100.0)
+    }
+
+    fn set_show_close(&mut self, show: bool) {
+        if self.show_close != show {
+            self.show_close = show;
+            if self.platform.overlay.is_visible() {
+                self.redraw_if_needed();
+            }
+        }
+    }
+
+    // MARK: Settings
+
+    fn apply_settings(&mut self, change: SettingsChange) {
+        match change {
+            SettingsChange::Font(family) => {
+                self.prefs.font_family = family;
+                self.load_fonts();
+                if self.platform.overlay.is_visible() {
+                    self.redraw_if_needed();
+                }
+            }
+            SettingsChange::Opacity(opacity) => {
+                self.prefs.set_opacity(opacity);
+                self.platform.overlay.set_opacity(self.prefs.opacity);
+            }
+            SettingsChange::SizePercent(percent) => {
+                let visible = self.current_visible();
+                let width = visible.w * (percent / 100.0).clamp(0.25, 1.0);
+                self.move_to(resized_to_width(self.platform.overlay.frame(), width, self.aspect, visible));
+                return; // move_to saved
+            }
+            SettingsChange::ShowCapsOutput(show) => {
+                self.prefs.show_caps_output = show;
+                self.recompute();
+            }
+            SettingsChange::StartAtLogin(on) => {
+                self.prefs.start_at_login = on;
+                self.start_at_login_error = self.platform.login.apply(on).err();
+            }
+            SettingsChange::Hotkeys(bindings) => {
+                self.prefs.hotkeys = bindings;
+                self.effects.push(Effect::RegisterHotkeys(self.prefs.hotkeys.clone()));
+            }
+            SettingsChange::ResetHotkeys => {
+                self.prefs.hotkeys = default_hotkeys();
+                self.effects.push(Effect::RegisterHotkeys(self.prefs.hotkeys.clone()));
+            }
+        }
+        self.save_prefs();
+    }
+
+    /// Saves the preferences; a failed save is ignored, as in the Swift app.
+    fn save_prefs(&self) {
+        if let Some(path) = &self.prefs_path {
+            let _ = self.prefs.save(path);
+        }
     }
 }
