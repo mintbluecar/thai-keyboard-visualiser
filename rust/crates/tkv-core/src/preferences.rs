@@ -74,7 +74,9 @@ impl Preferences {
         Preferences {
             font_family: parse(field("font_family")).unwrap_or(defaults.font_family),
             opacity: clamp_opacity(parse(field("opacity")).unwrap_or(defaults.opacity)),
-            frame: parse(field("frame")).unwrap_or(defaults.frame),
+            // A frame with no area (hand-edited, or a bad write) can't be
+            // repaired by clamping, so it reads as no saved frame.
+            frame: parse::<Rect>(field("frame")).filter(|r| r.w > 0.0 && r.h > 0.0).or(defaults.frame),
             show_caps_output: parse(field("show_caps_output")).unwrap_or(defaults.show_caps_output),
             start_at_login: parse(field("start_at_login")).unwrap_or(defaults.start_at_login),
             hotkeys,
@@ -107,6 +109,17 @@ mod tests {
     use super::*;
     use crate::hotkeys::Modifiers;
     use crate::key::Key;
+
+    #[test]
+    fn saved_frame_without_positive_size_loads_as_none() {
+        let path = temp_path();
+        write(&path, r#"{"frame": {"x":0,"y":0,"w":0,"h":-5}, "opacity": 0.5}"#);
+        let p = Preferences::load(&path);
+        assert_eq!(p.frame, None);
+        assert_eq!(p.opacity, 0.5);
+        write(&path, r#"{"frame": {"x":10,"y":20,"w":400,"h":150}}"#);
+        assert_eq!(Preferences::load(&path).frame, Some(Rect { x: 10.0, y: 20.0, w: 400.0, h: 150.0 }));
+    }
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

@@ -17,11 +17,11 @@ pub mod visibility;
 
 pub use compatibility::{CompatibilityReport, MacKeyboardType, PlatformStatus, WinKeyboardFamily};
 pub use geometry::{Geometry, KeyKind, KeySpec, UnitRect};
-pub use hotkeys::{default_hotkeys, HotkeyAction, HotkeyBinding, Modifiers};
+pub use hotkeys::{default_hotkeys, HotkeyAction, HotkeyBinding, ModifierStyle, Modifiers};
 pub use input_source::InputSourceInfo;
 pub use key::Key;
 pub use labels::{display_mode, DisplayMode, KeyState, KeyTranslator, LabelTable};
-pub use placement::SnapTarget;
+pub use placement::{visible_frame_containing, ScreenInfo, SnapTarget, FALLBACK_VISIBLE};
 pub use preferences::Preferences;
 pub use pressed::PressedKeys;
 pub use rect::Rect;

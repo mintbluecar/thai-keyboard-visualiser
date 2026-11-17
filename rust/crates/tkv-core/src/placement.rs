@@ -24,6 +24,29 @@ impl SnapTarget {
     ];
 }
 
+/// One screen: its whole frame and the part windows may use.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ScreenInfo {
+    pub frame: Rect,
+    pub visible: Rect,
+}
+
+/// The visible area used when no screen is known, as Swift's fallback.
+pub const FALLBACK_VISIBLE: Rect = Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 };
+
+/// The visible area of the screen containing `frame`'s centre; else the
+/// first (main) screen's; else `FALLBACK_VISIBLE`. As Swift's
+/// `AppController.visibleFrame(containing:)`.
+pub fn visible_frame_containing(screens: &[ScreenInfo], frame: Option<Rect>) -> Rect {
+    let fallback = screens.first().map_or(FALLBACK_VISIBLE, |s| s.visible);
+    let Some(frame) = frame else { return fallback };
+    let (cx, cy) = (frame.x + frame.w / 2.0, frame.y + frame.h / 2.0);
+    screens
+        .iter()
+        .find(|s| cx >= s.frame.x && cx < s.frame.x + s.frame.w && cy >= s.frame.y && cy < s.frame.y + s.frame.h)
+        .map_or(fallback, |s| s.visible)
+}
+
 /// Gap kept between the window and the edge of the visible area.
 pub const MARGIN: f64 = 12.0;
 /// The narrowest the window may shrink to.
@@ -100,6 +123,32 @@ mod tests {
     use super::*;
 
     const VIS: Rect = Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 };
+
+    fn two_screens() -> Vec<ScreenInfo> {
+        vec![
+            ScreenInfo { frame: Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }, visible: Rect { x: 0.0, y: 25.0, w: 1000.0, h: 775.0 } },
+            ScreenInfo { frame: Rect { x: 1000.0, y: 0.0, w: 1200.0, h: 900.0 }, visible: Rect { x: 1000.0, y: 0.0, w: 1200.0, h: 860.0 } },
+        ]
+    }
+
+    #[test]
+    fn visible_frame_for_centre_on_second_screen() {
+        let frame = Rect { x: 1500.0, y: 300.0, w: 400.0, h: 150.0 };
+        assert_eq!(visible_frame_containing(&two_screens(), Some(frame)), two_screens()[1].visible);
+    }
+
+    #[test]
+    fn visible_frame_falls_back_to_first_screen() {
+        assert_eq!(visible_frame_containing(&two_screens(), None), two_screens()[0].visible);
+        let off = Rect { x: 5000.0, y: 5000.0, w: 400.0, h: 150.0 };
+        assert_eq!(visible_frame_containing(&two_screens(), Some(off)), two_screens()[0].visible);
+    }
+
+    #[test]
+    fn visible_frame_with_no_screens_is_fallback() {
+        assert_eq!(visible_frame_containing(&[], None), FALLBACK_VISIBLE);
+        assert_eq!(FALLBACK_VISIBLE, Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 });
+    }
 
     fn near(a: f64, b: f64, accuracy: f64) -> bool {
         (a - b).abs() <= accuracy
