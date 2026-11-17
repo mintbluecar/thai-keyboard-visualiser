@@ -2,8 +2,10 @@
 //! doesn't touch an operating system API, so it can be tested anywhere.
 //! Coordinates are points with the origin top-left and y growing down.
 
+pub mod compatibility;
 pub mod geometry;
 pub mod hotkeys;
+pub mod input_source;
 pub mod key;
 pub mod labels;
 pub mod placement;
@@ -13,8 +15,10 @@ pub mod rect;
 pub mod thai_marks;
 pub mod visibility;
 
+pub use compatibility::{CompatibilityReport, MacKeyboardType, PlatformStatus, WinKeyboardFamily};
 pub use geometry::{Geometry, KeyKind, KeySpec, UnitRect};
 pub use hotkeys::{default_hotkeys, HotkeyAction, HotkeyBinding, Modifiers};
+pub use input_source::InputSourceInfo;
 pub use key::Key;
 pub use labels::{display_mode, DisplayMode, KeyState, KeyTranslator, LabelTable};
 pub use placement::SnapTarget;
