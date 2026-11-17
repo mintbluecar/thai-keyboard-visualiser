@@ -1,0 +1,10 @@
+[package]
+name = "tkv-render"
+description = "Draws the Thai Keyboard Visualiser keyboard into a pixel buffer"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tkv-core = { path = "../tkv-core" }
+tiny-skia = "0.12"
+rustybuzz = "0.20"
