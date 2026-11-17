@@ -42,6 +42,7 @@ pub fn shape(font: &FontFace, text: &str) -> (Vec<PlacedGlyph>, f32) {
 
 /// Fills `glyphs` (font units, relative) with the pen origin at `origin`
 /// (pixels before `transform`, y down) at `size` points per em.
+#[allow(clippy::too_many_arguments)]
 pub fn fill_glyphs(pixmap: &mut PixmapMut, font: &FontFace, glyphs: &[PlacedGlyph], size: f32, origin: (f32, f32), color: Color, transform: Transform) {
     let face = font.face();
     let scale = size / face.units_per_em() as f32;
@@ -110,6 +111,7 @@ impl OutlineBuilder for Outline<'_> {
 
 /// Draws `text` centred on its typographic bounds in `rect` (the y-down
 /// equivalent of the Swift app's `CTLine` maths).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_centred(pixmap: &mut PixmapMut, text: &str, font: &FontFace, size: f32, rect: Rect, color: Color, transform: Transform) {
     if text.is_empty() {
         return;
@@ -124,6 +126,7 @@ pub fn draw_centred(pixmap: &mut PixmapMut, text: &str, font: &FontFace, size: f
 
 /// Draws `text` as one line whose ascent line touches `top_left.1`,
 /// starting at `top_left.0`.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_line(pixmap: &mut PixmapMut, text: &str, font: &FontFace, size: f32, top_left: (f32, f32), color: Color, transform: Transform) {
     if text.is_empty() {
         return;
@@ -131,6 +134,19 @@ pub fn draw_line(pixmap: &mut PixmapMut, text: &str, font: &FontFace, size: f32,
     let (glyphs, _) = shape(font, text);
     let (ascent, _) = ascent_descent(font, size);
     fill_glyphs(pixmap, font, &glyphs, size, (top_left.0, top_left.1 + ascent), color, transform);
+}
+
+/// Draws a key's Thai label centred in `rect`: the chosen Thai font when it
+/// can draw every scalar, else the system Thai font. A lone combining mark
+/// is drawn bare (see `marks`), never with a dotted circle or box.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_label(pixmap: &mut PixmapMut, text: &str, fonts: &crate::font::FontSet, size: f32, rect: Rect, color: Color, transform: Transform) {
+    let font = fonts.thai_for(text);
+    if tkv_core::is_combining_mark(text) {
+        crate::marks::draw_mark_centred(pixmap, text, fonts, font, size, rect, color, transform);
+    } else {
+        draw_centred(pixmap, text, font, size, rect, color, transform);
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +191,37 @@ pub(crate) mod tests {
         let (x0, y0, _, y1) = ink_box(&p).expect("something drawn");
         assert!(y0 >= 10 && y1 <= 30, "{:?}", (y0, y1));
         assert!((9..=13).contains(&x0), "x0 {x0}");
+    }
+
+    fn render(f: impl Fn(&mut PixmapMut)) -> Pixmap {
+        let mut p = Pixmap::new(100, 100).unwrap();
+        f(&mut p.as_mut());
+        p
+    }
+
+    #[test]
+    fn draw_label_routes_marks_to_bare_mark_drawing() {
+        let mut fonts = FontSet::bundled();
+        fonts.thai = Some(fonts.latin.clone());
+        let rect = Rect::from_xywh(0.0, 0.0, 100.0, 100.0).unwrap();
+        let t = Transform::identity();
+        let via_label = render(|p| draw_label(p, "\u{0E31}", &fonts, 28.0, rect, Color::WHITE, t));
+        let via_mark = render(|p| {
+            crate::marks::draw_mark_centred(p, "\u{0E31}", &fonts, &fonts.system_thai, 28.0, rect, Color::WHITE, t);
+        });
+        assert!(ink_box(&via_label).is_some());
+        assert_eq!(via_label.data(), via_mark.data());
+    }
+
+    #[test]
+    fn draw_label_uses_thai_for() {
+        let mut fonts = FontSet::bundled();
+        fonts.thai = Some(fonts.latin.clone());
+        let rect = Rect::from_xywh(0.0, 0.0, 100.0, 100.0).unwrap();
+        let t = Transform::identity();
+        let via_label = render(|p| draw_label(p, "ก", &fonts, 28.0, rect, Color::WHITE, t));
+        let direct = render(|p| draw_centred(p, "ก", &fonts.system_thai, 28.0, rect, Color::WHITE, t));
+        assert_eq!(via_label.data(), direct.data());
     }
 
     #[test]
