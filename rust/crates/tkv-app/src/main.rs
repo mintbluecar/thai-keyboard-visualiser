@@ -38,7 +38,7 @@ fn platform_main(args: tkv_app::args::Args) -> Result<(), String> {
         let saved_font = tkv_app::shell::prefs_path().map(|p| Preferences::load(&p)).and_then(|p| p.font_family);
         return tkv_app::snapshot::write_snapshot(&args, out, &MacFonts, builtin_thai, saved_font);
     }
-    tkv_app::shell::run(args, tkv_platform::mac_platform, Geometry::macbook_ansi(), "ก")
+    tkv_app::shell::run(args, tkv_platform::mac_platform, Geometry::macbook_ansi(), "ก", tkv_core::ModifierStyle::Mac)
 }
 
 #[cfg(not(target_os = "macos"))]

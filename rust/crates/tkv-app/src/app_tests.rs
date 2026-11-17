@@ -601,3 +601,39 @@ fn timer_ticks_reach_the_platform() {
     app.handle(Event::MonitorTick);
     assert_eq!((shared.borrow().polls, shared.borrow().ticks), (1, 2));
 }
+
+#[test]
+fn settings_menu_opens_settings_and_activates_the_app() {
+    let (mut app, shared, _) = start_on(THAI);
+    let effects = menu(&mut app, MenuCommand::Settings);
+    assert!(effects.contains(&Effect::OpenSettings));
+    assert!(shared.borrow().activated, "Settings comes to the front");
+}
+
+#[test]
+fn font_sample_is_drawn_with_the_current_fonts() {
+    let (app, _, _) = start_on(THAI);
+    let sample = app.font_sample(300, 44, 1.0, tiny_skia::Color::WHITE);
+    assert_eq!((sample.width(), sample.height()), (300, 44));
+    assert!(sample.pixels().iter().any(|p| p.alpha() > 0), "something drawn");
+}
+
+#[test]
+fn settings_changes_refresh_the_window() {
+    use crate::app::SettingsChange;
+    let (mut app, _, _) = start_on(THAI);
+    for change in [SettingsChange::Opacity(0.5), SettingsChange::StartAtLogin(false), SettingsChange::Font(None)] {
+        let effects = app.handle(Event::Settings(change.clone()));
+        assert!(effects.contains(&Effect::RefreshSettings), "{change:?}");
+    }
+}
+
+#[test]
+fn settings_snapshot_maps_current_layout_text_to_keys() {
+    let (mut app, shared, _) = start_on(THAI);
+    let snapshot = app.settings_snapshot();
+    assert_eq!(snapshot.layout_keys.get("th.kedmanee:Q:Plain"), Some(&Key::Q));
+    assert_eq!(snapshot.layout_keys.get("th.kedmanee:Q:Shift"), Some(&Key::Q));
+    switch_to(&mut app, &shared, ABC);
+    assert_eq!(app.settings_snapshot().layout_keys.get("abc:J:Plain"), Some(&Key::J), "follows the current source");
+}

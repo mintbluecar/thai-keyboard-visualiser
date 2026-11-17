@@ -4,6 +4,7 @@
 pub mod app;
 pub mod args;
 pub mod hotkeys;
+pub mod settings;
 pub mod shell;
 pub mod snapshot;
 pub mod tray;

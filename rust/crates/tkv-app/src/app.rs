@@ -86,6 +86,9 @@ pub struct SettingsSnapshot {
     pub hotkeys: BTreeMap<HotkeyAction, HotkeyBinding>,
     pub failed_hotkeys: BTreeSet<HotkeyAction>,
     pub compatibility_lines: Vec<String>,
+    /// What each key types in the current source (no Caps, with and without
+    /// Shift), so the hotkey recorder can name keys while Thai is on.
+    pub layout_keys: BTreeMap<String, Key>,
 }
 
 /// Everything that changes the drawing; a redraw happens only when it changes.
@@ -215,6 +218,11 @@ impl App {
         )
     }
 
+    /// Settings' font sample, drawn with the fonts the keyboard uses.
+    pub fn font_sample(&self, width: u32, height: u32, scale: f32, color: tiny_skia::Color) -> tiny_skia::Pixmap {
+        tkv_render::render_font_sample(&self.fonts, width, height, scale, color)
+    }
+
     pub fn handle(&mut self, event: Event) -> Vec<Effect> {
         if self.preview.is_some() && Self::ignored_in_preview(&event) {
             return std::mem::take(&mut self.effects);
@@ -261,7 +269,10 @@ impl App {
                 self.recompute();
             }
             Event::Menu(MenuCommand::ToggleShow) => self.toggle_show(),
-            Event::Menu(MenuCommand::Settings) => self.effects.push(Effect::OpenSettings),
+            Event::Menu(MenuCommand::Settings) => {
+                self.platform.shell.activate();
+                self.effects.push(Effect::OpenSettings);
+            }
             Event::Menu(MenuCommand::Quit) => self.effects.push(Effect::Quit),
             Event::Menu(MenuCommand::ActionItem(index)) => {
                 if let Some((title, true)) = self.tray.as_ref().and_then(|(_, items)| items.get(index)) {
@@ -295,7 +306,22 @@ impl App {
             hotkeys: self.prefs.hotkeys.clone(),
             failed_hotkeys: self.failed_hotkeys.clone(),
             compatibility_lines: self.compatibility_report().lines(),
+            layout_keys: self.layout_keys(),
         }
+    }
+
+    fn layout_keys(&self) -> BTreeMap<String, Key> {
+        let mut map = BTreeMap::new();
+        let Some(labels) = &self.labels else { return map };
+        for state in [KeyState::Plain, KeyState::Shift] {
+            for &key in &self.character_keys {
+                let text = labels.label(key, state);
+                if !text.is_empty() {
+                    map.entry(text.to_string()).or_insert(key);
+                }
+            }
+        }
+        map
     }
 
     #[cfg(test)]
@@ -617,6 +643,7 @@ impl App {
     // MARK: Settings
 
     fn apply_settings(&mut self, change: SettingsChange) {
+        self.effects.push(Effect::RefreshSettings);
         match change {
             SettingsChange::Font(family) => {
                 self.prefs.font_family = family;
