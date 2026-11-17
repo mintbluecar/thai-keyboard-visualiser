@@ -160,7 +160,10 @@ fn draw_key(canvas: &mut tiny_skia::PixmapMut, key: &KeySpec, state: &KeyboardSt
     match key.kind {
         KeyKind::Modifier(label) => {
             let ink = if held { colour::held_text() } else if shift_on { colour::white() } else { colour::modifier() };
-            draw_centred(canvas, label, &fonts.latin, MODIFIER_SIZE, rect, ink, t);
+            match arrow_direction(label) {
+                Some(direction) => draw_arrow(canvas, direction, rect, ink, t),
+                None => draw_centred(canvas, label, &fonts.latin, MODIFIER_SIZE, rect, ink, t),
+            }
         }
         KeyKind::Character => {
             let centre = centre_label(state, key.key);
@@ -185,6 +188,39 @@ fn centre_label<'a>(state: &'a KeyboardState, key: Key) -> &'a str {
         (Some(labels), DisplayMode::Thai(s) | DisplayMode::CapsOutput(s)) => labels.label(key, s),
         _ => "",
     }
+}
+
+/// The arrow keys' labels (◀ ▲ ▼ ▶) as a direction (dx, dy), since the
+/// bundled Latin font has no arrow glyphs.
+fn arrow_direction(label: &str) -> Option<(f32, f32)> {
+    match label {
+        "◀" => Some((-1.0, 0.0)),
+        "▶" => Some((1.0, 0.0)),
+        "▲" => Some((0.0, -1.0)),
+        "▼" => Some((0.0, 1.0)),
+        _ => None,
+    }
+}
+
+/// A small filled triangle pointing in `(dx, dy)`, centred in `rect`, the
+/// size of a 12 pt ▲.
+fn draw_arrow(canvas: &mut tiny_skia::PixmapMut, (dx, dy): (f32, f32), rect: Rect, color: Color, t: Transform) {
+    const HALF_BASE: f32 = 4.5;
+    const HALF_HEIGHT: f32 = 3.5;
+    let (cx, cy) = (rect.x() + rect.width() / 2.0, rect.y() + rect.height() / 2.0);
+    // Tip ahead of the centre; base behind it, perpendicular to the direction.
+    let tip = (cx + dx * HALF_HEIGHT, cy + dy * HALF_HEIGHT);
+    let back = (cx - dx * HALF_HEIGHT, cy - dy * HALF_HEIGHT);
+    let (px, py) = (-dy * HALF_BASE, dx * HALF_BASE);
+    let mut pb = PathBuilder::new();
+    pb.move_to(tip.0, tip.1);
+    pb.line_to(back.0 + px, back.1 + py);
+    pb.line_to(back.0 - px, back.1 - py);
+    pb.close();
+    let mut paint = Paint::default();
+    paint.set_color(color);
+    paint.anti_alias = true;
+    canvas.fill_path(&pb.finish().expect("triangle"), &paint, FillRule::Winding, t, None);
 }
 
 /// A light × with a dark halo so it reads over any background.
@@ -387,6 +423,21 @@ mod tests {
         assert!((k.width() - 473.0).abs() < 0.01 && (k.y() - 9.0).abs() < 0.01, "{k:?}");
         let c = close_button_rect(&g, 482);
         assert!((c.x() + c.width() / 2.0 - (946.0 + 9.0) / 2.0).abs() < 0.01, "{c:?}");
+    }
+
+    #[test]
+    fn mac_arrow_keys_draw_triangles_not_boxes() {
+        assert!(!FontSet::bundled().latin.has_glyphs_for("▲"), "if the font gains arrows, revisit");
+        let g = Geometry::macbook_ansi();
+        let p = draw(&g, None, DisplayMode::Thai(KeyState::Plain), &[], false, false);
+        let (x, y, w, h) = key_rect(&g, Key::ArrowUp);
+        let grey = |c: (u8, u8, u8, u8)| c.0 > 120 && c.0.abs_diff(c.2) < 10;
+        let rows: Vec<usize> = (y as u32..(y + h) as u32)
+            .map(|yy| count_in(&p, (x, yy as f32, w, 1.0), grey))
+            .filter(|&n| n > 0)
+            .collect();
+        assert!(rows.len() >= 3, "no ink: {rows:?}");
+        assert!(rows.first().unwrap() < rows.last().unwrap(), "▲ should widen downward: {rows:?}");
     }
 
     #[test]

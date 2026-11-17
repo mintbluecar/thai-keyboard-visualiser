@@ -2,6 +2,7 @@
 //! operating system. Fonts come in as files; nothing here asks the system
 //! for anything.
 
+pub mod fixture;
 pub mod font;
 pub mod keyboard;
 pub mod marks;

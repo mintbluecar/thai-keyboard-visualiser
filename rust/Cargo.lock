@@ -280,8 +280,18 @@ name = "tkv-render"
 version = "0.1.0"
 dependencies = [
  "rustybuzz",
+ "serde_json",
  "tiny-skia",
  "tkv-core",
+]
+
+[[package]]
+name = "tkv-snapshot"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tkv-core",
+ "tkv-render",
 ]
 
 [[package]]

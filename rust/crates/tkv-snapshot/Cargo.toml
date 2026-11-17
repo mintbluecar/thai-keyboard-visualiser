@@ -1,0 +1,10 @@
+[package]
+name = "tkv-snapshot"
+description = "Renders keyboard snapshots to PNG for review and regression tests"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tkv-core = { path = "../tkv-core" }
+tkv-render = { path = "../tkv-render" }
+serde_json = "1"

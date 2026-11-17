@@ -74,13 +74,16 @@ impl FontSet {
         }
     }
 
-    /// The font to draw `text` in: the chosen Thai font when it has a glyph
-    /// for every scalar, otherwise the system Thai font.
+    /// The font to draw `text` in: the first of the chosen Thai font, the
+    /// system Thai font and the Latin font with a glyph for every scalar.
     pub fn thai_for(&self, text: &str) -> &FontFace {
-        match &self.thai {
-            Some(font) if font.has_glyphs_for(text) => font,
-            _ => &self.system_thai,
-        }
+        // The chosen font, then the system Thai font, then Latin (the bundled
+        // Thai font has no "/" or "_", which Kedmanee types on 2 and 3).
+        [self.thai.as_ref(), Some(&self.system_thai), Some(&self.latin)]
+            .into_iter()
+            .flatten()
+            .find(|font| font.has_glyphs_for(text))
+            .unwrap_or(&self.system_thai)
     }
 }
 
@@ -105,6 +108,15 @@ mod tests {
         fonts.thai = Some(fonts.latin.clone());
         assert_eq!(fonts.thai_for("ก").family_name(), fonts.system_thai.family_name());
         assert_eq!(fonts.thai_for("Q").family_name(), fonts.latin.family_name());
+    }
+
+    #[test]
+    fn thai_for_falls_back_to_latin_for_symbols_the_thai_fonts_lack() {
+        // The 2 and 3 keys type "/" and "_" in Kedmanee; Noto Sans Thai has no Latin.
+        let fonts = FontSet::bundled();
+        assert!(!fonts.system_thai.has_glyphs_for("/"));
+        assert!(fonts.thai_for("/").has_glyphs_for("/"));
+        assert!(fonts.thai_for("_").has_glyphs_for("_"));
     }
 
     #[test]
