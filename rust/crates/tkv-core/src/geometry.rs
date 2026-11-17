@@ -70,8 +70,9 @@ impl Geometry {
     }
 
     /// The main block of a US (ANSI) 75% keyboard plus its arrow keys: no
-    /// function row, no navigation column. Real key widths; ↑ sits beside
-    /// the right Shift and ← ↓ → after Fn, so the block is a full rectangle.
+    /// function row, no navigation column. The arrows are a MacBook-style
+    /// cluster after Fn (half-height ↑ ↓) and the right Shift runs to the
+    /// edge, so the block is a full rectangle.
     pub fn pc75_main_block() -> Geometry {
         use Key::*;
         let mut keys = character_row(&[Backquote, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8,
@@ -88,8 +89,7 @@ impl Geometry {
 
         keys.push(modifier(ShiftLeft, 0.0, 3.0, 2.25, 1.0, "Shift"));
         keys.extend(character_row(&[Z, X, C, V, B, N, M, Comma, Period, Slash], 3.0, 2.25));
-        keys.push(modifier(ShiftRight, 12.25, 3.0, 1.75, 1.0, "Shift"));
-        keys.push(modifier(ArrowUp, 14.0, 3.0, 1.0, 1.0, "▲"));
+        keys.push(modifier(ShiftRight, 12.25, 3.0, 2.75, 1.0, "Shift"));
 
         keys.extend([
             modifier(ControlLeft, 0.0, 4.0, 1.25, 1.0, "Control"),
@@ -99,7 +99,8 @@ impl Geometry {
             modifier(AltRight, 10.0, 4.0, 1.0, 1.0, "Alt"),
             modifier(Fn, 11.0, 4.0, 1.0, 1.0, "Fn"),
             modifier(ArrowLeft, 12.0, 4.0, 1.0, 1.0, "◀"),
-            modifier(ArrowDown, 13.0, 4.0, 1.0, 1.0, "▼"),
+            modifier(ArrowUp, 13.0, 4.0, 1.0, 0.5, "▲"),
+            modifier(ArrowDown, 13.0, 4.5, 1.0, 0.5, "▼"),
             modifier(ArrowRight, 14.0, 4.0, 1.0, 1.0, "▶"),
         ]);
         Geometry { keys, unit_width: 15.0, unit_height: 5.0 }
@@ -231,7 +232,7 @@ mod tests {
         let g = Geometry::pc75_main_block();
         let expected = [
             (Key::Backspace, 2.0), (Key::Tab, 1.5), (Key::Backslash, 1.5), (Key::CapsLock, 1.75),
-            (Key::Enter, 2.25), (Key::ShiftLeft, 2.25), (Key::ShiftRight, 1.75), (Key::ControlLeft, 1.25),
+            (Key::Enter, 2.25), (Key::ShiftLeft, 2.25), (Key::ShiftRight, 2.75), (Key::ControlLeft, 1.25),
             (Key::MetaLeft, 1.25), (Key::AltLeft, 1.25), (Key::Space, 6.25), (Key::AltRight, 1.0), (Key::Fn, 1.0),
         ];
         for (key, w) in expected {
@@ -240,15 +241,15 @@ mod tests {
     }
 
     #[test]
-    fn pc75_arrows_sit_where_the_75_percent_board_has_them() {
+    fn pc75_arrows_are_a_mac_style_cluster_in_the_bottom_row() {
         let g = Geometry::pc75_main_block();
         let expected = [
-            (Key::ArrowUp, 14.0, 3.0, "▲"), (Key::ArrowLeft, 12.0, 4.0, "◀"),
-            (Key::ArrowDown, 13.0, 4.0, "▼"), (Key::ArrowRight, 14.0, 4.0, "▶"),
+            (Key::ArrowLeft, 12.0, 4.0, 1.0, "◀"), (Key::ArrowUp, 13.0, 4.0, 0.5, "▲"),
+            (Key::ArrowDown, 13.0, 4.5, 0.5, "▼"), (Key::ArrowRight, 14.0, 4.0, 1.0, "▶"),
         ];
-        for (key, x, y, label) in expected {
+        for (key, x, y, h, label) in expected {
             let s = spec(&g, key);
-            assert_eq!((s.rect.x, s.rect.y, s.rect.w, s.rect.h), (x, y, 1.0, 1.0), "{key:?}");
+            assert_eq!((s.rect.x, s.rect.y, s.rect.w, s.rect.h), (x, y, 1.0, h), "{key:?}");
             assert_eq!(s.kind, KeyKind::Modifier(label), "{key:?}");
         }
         assert!(g.keys.iter().all(|k| k.key != Key::MetaRight), "no right Super on this board");
