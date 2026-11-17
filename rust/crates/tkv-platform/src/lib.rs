@@ -4,6 +4,8 @@
 
 pub mod events;
 pub mod flip;
+#[cfg(target_os = "macos")]
+pub mod mac;
 pub mod mac_keycodes;
 pub mod traits;
 
