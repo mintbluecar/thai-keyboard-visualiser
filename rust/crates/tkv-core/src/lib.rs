@@ -3,18 +3,22 @@
 //! Coordinates are points with the origin top-left and y growing down.
 
 pub mod geometry;
+pub mod hotkeys;
 pub mod key;
 pub mod labels;
 pub mod placement;
+pub mod preferences;
 pub mod pressed;
 pub mod rect;
 pub mod thai_marks;
 pub mod visibility;
 
 pub use geometry::{Geometry, KeyKind, KeySpec, UnitRect};
+pub use hotkeys::{default_hotkeys, HotkeyAction, HotkeyBinding, Modifiers};
 pub use key::Key;
 pub use labels::{display_mode, DisplayMode, KeyState, KeyTranslator, LabelTable};
 pub use placement::SnapTarget;
+pub use preferences::Preferences;
 pub use pressed::PressedKeys;
 pub use rect::Rect;
 pub use thai_marks::is_combining_mark;
