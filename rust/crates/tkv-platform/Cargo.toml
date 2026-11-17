@@ -1,0 +1,8 @@
+[package]
+name = "tkv-platform"
+description = "The operating-system layer of the Thai Keyboard Visualiser, behind traits"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tkv-core = { path = "../tkv-core" }

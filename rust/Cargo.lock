@@ -282,6 +282,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tkv-platform"
+version = "0.1.0"
+dependencies = [
+ "tkv-core",
+]
+
+[[package]]
 name = "tkv-render"
 version = "0.1.0"
 dependencies = [
