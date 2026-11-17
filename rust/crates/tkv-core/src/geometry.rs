@@ -93,7 +93,7 @@ impl Geometry {
 
         keys.extend([
             modifier(ControlLeft, 0.0, 4.0, 1.25, 1.0, "Control"),
-            modifier(MetaLeft, 1.25, 4.0, 1.25, 1.0, "Super"),
+            modifier(MetaLeft, 1.25, 4.0, 1.25, 1.0, "Windows"),
             modifier(AltLeft, 2.5, 4.0, 1.25, 1.0, "Alt"),
             modifier(Space, 3.75, 4.0, 6.25, 1.0, ""),
             modifier(AltRight, 10.0, 4.0, 1.0, 1.0, "Alt"),
@@ -252,7 +252,7 @@ mod tests {
             assert_eq!((s.rect.x, s.rect.y, s.rect.w, s.rect.h), (x, y, 1.0, h), "{key:?}");
             assert_eq!(s.kind, KeyKind::Modifier(label), "{key:?}");
         }
-        assert!(g.keys.iter().all(|k| k.key != Key::MetaRight), "no right Super on this board");
+        assert!(g.keys.iter().all(|k| k.key != Key::MetaRight), "no right Windows key on this board");
     }
 
     #[test]
@@ -261,7 +261,7 @@ mod tests {
         let expected = [
             (Key::Backspace, "Backspace"), (Key::Tab, "Tab"), (Key::CapsLock, "Caps Lock"), (Key::Enter, "Enter"),
             (Key::ShiftLeft, "Shift"), (Key::ShiftRight, "Shift"), (Key::ControlLeft, "Control"),
-            (Key::MetaLeft, "Super"), (Key::AltLeft, "Alt"), (Key::AltRight, "Alt"), (Key::Fn, "Fn"), (Key::Space, ""),
+            (Key::MetaLeft, "Windows"), (Key::AltLeft, "Alt"), (Key::AltRight, "Alt"), (Key::Fn, "Fn"), (Key::Space, ""),
         ];
         for (key, label) in expected {
             assert_eq!(spec(&g, key).kind, KeyKind::Modifier(label), "{key:?}");
