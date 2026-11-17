@@ -18,6 +18,10 @@ permissions:
 jobs:
   release:
     runs-on: macos-26
+    defaults:
+      run:
+        # The Swift app lives in swift/ (multi-project repo).
+        working-directory: swift
     steps:
       - uses: actions/checkout@v4
 
@@ -45,4 +49,4 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           gh release create "${GITHUB_REF_NAME}" "ThaiKeyboard-${VERSION}.zip" \
             --title "Thai Keyboard Visualiser ${VERSION}" \
-            --notes "Download **ThaiKeyboard-${VERSION}.zip**, unzip it, and move ThaiKeyboard.app to Applications. Requires macOS 26 or later. The first time you open it, macOS will say it can't verify the developer: see [Download the app](https://github.com/${GITHUB_REPOSITORY}#download-the-app) in the README for how to allow it."
+            --notes "Download **ThaiKeyboard-${VERSION}.zip**, unzip it, and move ThaiKeyboard.app to Applications. Requires macOS 26 or later. The first time you open it, macOS will say it can't verify the developer: see [Download the app](https://github.com/${GITHUB_REPOSITORY}/blob/main/swift/README.md#download-the-app) in the README for how to allow it."
