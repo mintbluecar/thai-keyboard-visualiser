@@ -4,6 +4,10 @@
 
 pub mod geometry;
 pub mod key;
+pub mod labels;
+pub mod thai_marks;
 
 pub use geometry::{Geometry, KeyKind, KeySpec, UnitRect};
 pub use key::Key;
+pub use labels::{display_mode, DisplayMode, KeyState, KeyTranslator, LabelTable};
+pub use thai_marks::is_combining_mark;
