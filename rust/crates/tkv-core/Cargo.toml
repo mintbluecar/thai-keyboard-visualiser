@@ -1,0 +1,8 @@
+[package]
+name = "tkv-core"
+description = "Platform-free logic for the Thai Keyboard Visualiser"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
