@@ -13,7 +13,26 @@ final class KeyboardView: NSView {
     var mode: DisplayMode = .thai(.plain) { didSet { needsDisplay = true } }
     var pressed: Set<UInt16> = [] { didSet { needsDisplay = true } }
     var shiftHeld = false { didSet { needsDisplay = true } }
-    var fontFamily: String? { didSet { needsDisplay = true } }
+    var fontFamily: String? {
+        didSet {
+            resolver = FontResolver(preferredFamily: fontFamily)
+            preparedCentres = [:]
+            needsDisplay = true
+        }
+    }
+
+    // Each label is shaped once and kept: shaping every label on every
+    // redraw (each key press and release) cost 20-30% of a core while
+    // typing. Centre labels depend on `fontFamily`, so they are dropped
+    // when it changes; corner and modifier labels never change font.
+    private var resolver = FontResolver(preferredFamily: nil)
+    private var preparedCentres: [String: GlyphDrawing.Prepared] = [:]
+    private var preparedCorners: [String: GlyphDrawing.Prepared] = [:]
+    private var preparedModifiers: [String: GlyphDrawing.Prepared] = [:]
+    private static let cornerFont = CTFontCreateUIFontForLanguage(.emphasizedSystem, cornerSize, nil)
+        ?? CTFontCreateWithName("Helvetica-Bold" as CFString, cornerSize, nil)
+    private static let modifierFont = CTFontCreateUIFontForLanguage(.system, modifierSize, nil)
+        ?? CTFontCreateWithName("Helvetica" as CFString, modifierSize, nil)
 
     // Proportions at scale 1 (Global Constraints).
     static let keySize: CGFloat = 58
@@ -145,21 +164,13 @@ final class KeyboardView: NSView {
         ))
         context.fillPath()
 
-        let resolver = FontResolver(preferredFamily: fontFamily)
-        let cornerFont = CTFontCreateUIFontForLanguage(.emphasizedSystem, Self.cornerSize, nil)
-            ?? CTFontCreateWithName("Helvetica-Bold" as CFString, Self.cornerSize, nil)
-        let modifierFont = CTFontCreateUIFontForLanguage(.system, Self.modifierSize, nil)
-            ?? CTFontCreateWithName("Helvetica" as CFString, Self.modifierSize, nil)
-
         for key in MacBookANSI.keys {
-            drawKey(key, design: design, resolver: resolver, cornerFont: cornerFont,
-                    modifierFont: modifierFont, context: context)
+            drawKey(key, design: design, context: context)
         }
         context.restoreGState()
     }
 
-    private func drawKey(_ key: KeySpec, design: CGSize, resolver: FontResolver, cornerFont: CTFont,
-                         modifierFont: CTFont, context: CGContext) {
+    private func drawKey(_ key: KeySpec, design: CGSize, context: CGContext) {
         let rect = Self.keyRect(key.rect, designHeight: design.height)
         let isHeld = pressed.contains(key.keyCode)
         let isShiftOn = shiftHeld && (key.keyCode == UInt16(kVK_Shift) || key.keyCode == UInt16(kVK_RightShift))
@@ -171,7 +182,8 @@ final class KeyboardView: NSView {
         switch key.kind {
         case .modifier(let label):
             context.setFillColor(isHeld ? Colour.heldText : isShiftOn ? Colour.white : Colour.modifier)
-            GlyphDrawing.drawCentred(label, font: modifierFont, in: rect, context: context)
+            GlyphDrawing.drawCentred(Self.prepared(label, in: &preparedModifiers) { Self.modifierFont },
+                                     in: rect, context: context)
 
         case .character:
             let centre = centreLabel(for: key.keyCode)
@@ -181,8 +193,10 @@ final class KeyboardView: NSView {
                 var textRect = rect
                 textRect.size.height -= Self.thaiNudge
                 context.setFillColor(isHeld ? Colour.heldText : Colour.text)
-                GlyphDrawing.drawCentred(centre, font: resolver.font(for: centre, size: Self.thaiSize),
-                                         in: textRect, context: context)
+                let label = Self.prepared(centre, in: &preparedCentres) {
+                    resolver.font(for: centre, size: Self.thaiSize)
+                }
+                GlyphDrawing.drawCentred(label, in: textRect, context: context)
             }
 
             let corner = Self.usCorner[key.keyCode] ?? ""
@@ -194,11 +208,21 @@ final class KeyboardView: NSView {
             }
             if !hideCorner {
                 context.setFillColor(isHeld ? Colour.heldCorner : Colour.corner)
-                GlyphDrawing.drawLine(corner, font: cornerFont,
+                GlyphDrawing.drawLine(Self.prepared(corner, in: &preparedCorners) { Self.cornerFont },
                                       topLeft: CGPoint(x: rect.minX + Self.cornerInset.x, y: rect.maxY - Self.cornerInset.y),
                                       context: context)
             }
         }
+    }
+
+    /// `cache[text]`, shaping `text` in `font()` and storing it first if
+    /// it isn't there yet.
+    private static func prepared(_ text: String, in cache: inout [String: GlyphDrawing.Prepared],
+                                 font: () -> CTFont) -> GlyphDrawing.Prepared {
+        if let prepared = cache[text] { return prepared }
+        let prepared = GlyphDrawing.prepare(text, font: font())
+        cache[text] = prepared
+        return prepared
     }
 
     private func centreLabel(for keyCode: UInt16) -> String {

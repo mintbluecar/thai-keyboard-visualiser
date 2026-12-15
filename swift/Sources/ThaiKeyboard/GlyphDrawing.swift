@@ -5,49 +5,77 @@ import ThaiKeyboardCore
 /// Core Text drawing of key labels into a y-up `CGContext`. Text is drawn
 /// in the context's current fill colour.
 enum GlyphDrawing {
-    /// Draws `text` centred in `rect`.
-    ///
-    /// A lone Thai combining mark is drawn as bare mark glyphs with
-    /// `CTFontDrawGlyphs`, with their combined ink bounding box centred, so
-    /// no dotted circle, box or base letter is ever drawn (see `markGlyphs`).
-    /// If `font` yields no such glyphs, the system Thai font is tried; if
-    /// that fails too, nothing is drawn rather than risk a dotted circle.
-    /// Anything else is a `CTLine` centred on its typographic bounds.
-    static func drawCentred(_ text: String, font: CTFont, in rect: CGRect, context: CGContext) {
-        guard !text.isEmpty else { return }
-        context.textMatrix = .identity
-
-        if ThaiMarks.isCombiningMark(text) {
-            guard let mark = markGlyphs(text, font: font)
-                ?? markGlyphs(text, font: FontResolver.systemThaiFont(size: CTFontGetSize(font))) else { return }
-            var glyphs = mark.glyphs
-            var ink = CGRect.null
-            for (i, glyph) in glyphs.enumerated() {
-                var g = glyph
-                let box = CTFontGetBoundingRectsForGlyphs(mark.font, .default, &g, nil, 1)
-                ink = ink.union(box.offsetBy(dx: mark.positions[i].x, dy: mark.positions[i].y))
-            }
-            let shift = CGPoint(x: rect.midX - ink.midX, y: rect.midY - ink.midY)
-            var positions = mark.positions.map { CGPoint(x: $0.x + shift.x, y: $0.y + shift.y) }
-            CTFontDrawGlyphs(mark.font, &glyphs, &positions, glyphs.count, context)
-            return
-        }
-
-        let line = makeLine(text, font: font)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-        context.textPosition = CGPoint(x: rect.midX - width / 2, y: rect.midY - (ascent - descent) / 2)
-        CTLineDraw(line, context)
+    /// A label shaped once by `prepare(_:font:)`, ready to draw any number
+    /// of times. Shaping is the costly part; drawing only positions it.
+    enum Prepared {
+        /// A lone Thai combining mark as bare glyphs; `inkCentre` is the
+        /// centre of their combined ink bounding box.
+        case marks(font: CTFont, glyphs: [CGGlyph], positions: [CGPoint], inkCentre: CGPoint)
+        /// Any other label as a line; `fontAscent` is the ascent of the
+        /// font it was made with, which `drawLine` aligns to.
+        case line(CTLine, width: CGFloat, ascent: CGFloat, descent: CGFloat, fontAscent: CGFloat)
+        /// Nothing to draw: empty text, or a mark no font could draw.
+        case nothing
     }
 
-    /// Draws `text` as a single line whose ascent line touches `topLeft.y`
-    /// and whose origin starts at `topLeft.x`.
-    static func drawLine(_ text: String, font: CTFont, topLeft: CGPoint, context: CGContext) {
-        guard !text.isEmpty else { return }
+    /// Shapes `text` in `font` for `drawCentred` or `drawLine`.
+    ///
+    /// A lone Thai combining mark becomes bare mark glyphs, so no dotted
+    /// circle, box or base letter is ever drawn (see `markGlyphs`). If
+    /// `font` yields no such glyphs, the system Thai font is tried; if that
+    /// fails too, it becomes `.nothing` rather than risk a dotted circle.
+    /// Anything else is a `CTLine`.
+    static func prepare(_ text: String, font: CTFont) -> Prepared {
+        guard !text.isEmpty else { return .nothing }
+        guard ThaiMarks.isCombiningMark(text) else {
+            let line = makeLine(text, font: font)
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+            return .line(line, width: width, ascent: ascent, descent: descent, fontAscent: CTFontGetAscent(font))
+        }
+        guard let mark = markGlyphs(text, font: font)
+            ?? markGlyphs(text, font: FontResolver.systemThaiFont(size: CTFontGetSize(font))) else { return .nothing }
+        let ink = zip(mark.glyphs, mark.positions).reduce(CGRect.null) { ink, glyphAndPosition in
+            var glyph = glyphAndPosition.0
+            let box = CTFontGetBoundingRectsForGlyphs(mark.font, .default, &glyph, nil, 1)
+            return ink.union(box.offsetBy(dx: glyphAndPosition.1.x, dy: glyphAndPosition.1.y))
+        }
+        return .marks(font: mark.font, glyphs: mark.glyphs, positions: mark.positions,
+                      inkCentre: CGPoint(x: ink.midX, y: ink.midY))
+    }
+
+    /// Draws `text` centred in `rect`, shaping it on every call; for
+    /// labels drawn repeatedly, keep `prepare(_:font:)`'s result instead.
+    static func drawCentred(_ text: String, font: CTFont, in rect: CGRect, context: CGContext) {
+        drawCentred(prepare(text, font: font), in: rect, context: context)
+    }
+
+    /// Draws `label` centred in `rect`: a mark by its ink bounding box, a
+    /// line by its typographic bounds.
+    static func drawCentred(_ label: Prepared, in rect: CGRect, context: CGContext) {
         context.textMatrix = .identity
-        context.textPosition = CGPoint(x: topLeft.x, y: topLeft.y - CTFontGetAscent(font))
-        CTLineDraw(makeLine(text, font: font), context)
+        switch label {
+        case .marks(let font, var glyphs, let positions, let inkCentre):
+            let shift = CGPoint(x: rect.midX - inkCentre.x, y: rect.midY - inkCentre.y)
+            var shifted = positions.map { CGPoint(x: $0.x + shift.x, y: $0.y + shift.y) }
+            CTFontDrawGlyphs(font, &glyphs, &shifted, glyphs.count, context)
+        case .line(let line, let width, let ascent, let descent, _):
+            context.textPosition = CGPoint(x: rect.midX - width / 2, y: rect.midY - (ascent - descent) / 2)
+            CTLineDraw(line, context)
+        case .nothing:
+            break
+        }
+    }
+
+    /// Draws `label` as a single line whose font's ascent line touches
+    /// `topLeft.y` and whose origin starts at `topLeft.x`. Only `.line`
+    /// labels draw; corner letters are never lone marks.
+    static func drawLine(_ label: Prepared, topLeft: CGPoint, context: CGContext) {
+        guard case .line(let line, _, _, _, let fontAscent) = label else { return }
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: topLeft.x, y: topLeft.y - fontAscent)
+        CTLineDraw(line, context)
     }
 
     /// The bare glyphs (and their relative positions) that draw the
