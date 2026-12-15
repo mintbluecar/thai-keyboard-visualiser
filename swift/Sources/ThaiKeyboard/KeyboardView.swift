@@ -11,8 +11,13 @@ import ThaiKeyboardCore
 final class KeyboardView: NSView {
     var labels: LabelTable? { didSet { needsDisplay = true } }
     var mode: DisplayMode = .thai(.plain) { didSet { needsDisplay = true } }
-    var pressed: Set<UInt16> = [] { didSet { needsDisplay = true } }
-    var shiftHeld = false { didSet { needsDisplay = true } }
+    // A press or release changes only those keys, so only they are redrawn.
+    var pressed: Set<UInt16> = [] { didSet { setKeysNeedDisplay(pressed.symmetricDifference(oldValue)) } }
+    var shiftHeld = false {
+        didSet {
+            if shiftHeld != oldValue { setKeysNeedDisplay([UInt16(kVK_Shift), UInt16(kVK_RightShift)]) }
+        }
+    }
     var fontFamily: String? {
         didSet {
             resolver = FontResolver(preferredFamily: fontFamily)
@@ -164,7 +169,7 @@ final class KeyboardView: NSView {
         ))
         context.fillPath()
 
-        for key in MacBookANSI.keys {
+        for key in MacBookANSI.keys where needsToDraw(viewRect(ofKey: key, scale: scale)) {
             drawKey(key, design: design, context: context)
         }
         context.restoreGState()
@@ -213,6 +218,20 @@ final class KeyboardView: NSView {
                                       context: context)
             }
         }
+    }
+
+    private func setKeysNeedDisplay(_ keyCodes: Set<UInt16>) {
+        let scale = bounds.width / Self.designSize.width
+        for key in MacBookANSI.keys where keyCodes.contains(key.keyCode) {
+            setNeedsDisplay(viewRect(ofKey: key, scale: scale))
+        }
+    }
+
+    /// The key's rect in view coordinates, grown to whole points so
+    /// antialiased edges are redrawn too.
+    private func viewRect(ofKey key: KeySpec, scale: CGFloat) -> CGRect {
+        let rect = Self.keyRect(key.rect, designHeight: Self.keyboardSize.height)
+        return rect.applying(CGAffineTransform(scaleX: scale, y: scale)).insetBy(dx: -1, dy: -1).integral
     }
 
     /// `cache[text]`, shaping `text` in `font()` and storing it first if
