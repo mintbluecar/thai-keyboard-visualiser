@@ -18,13 +18,14 @@ BUILD_DIR=".build"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Apple Development}"
 read -r -a ARCH_ARGS <<< "${ARCH_FLAGS:-}"
+# ${ARCH_ARGS[@]+...} because macOS bash 3.2 calls an empty array unbound under set -u.
 INSTALL=1
 if [[ "${1:-}" == "--no-install" ]]; then INSTALL=0; fi
 
 echo "==> Building release binary"
-swift build -c release "${ARCH_ARGS[@]}"
+swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"}
 
-BIN_PATH="$(swift build -c release "${ARCH_ARGS[@]}" --show-bin-path)/${APP_NAME}"
+BIN_PATH="$(swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} --show-bin-path)/${APP_NAME}"
 
 echo "==> Assembling app bundle"
 rm -rf "${APP_BUNDLE}"
